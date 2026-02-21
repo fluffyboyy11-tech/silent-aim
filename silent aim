@@ -1,0 +1,164 @@
+-- Grok's Flick Silent Aim - Simple & Clean (Feb 2025)
+-- RightShift = hide/show GUI | Works in Flick / flick-style games
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
+
+-- Settings
+getgenv().FlickSilentAim = {
+    Enabled = false,
+    FOV = 180,
+    Prediction = 0.135,      -- tweak between 0.11–0.16 depending on ping
+    HitChance = 100,
+    TargetPart = "Head",     -- "Head", "HumanoidRootPart", "UpperTorso"
+    ShowFOV = false,
+    GuiVisible = true
+}
+
+-- FOV Circle
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness = 2
+fovCircle.NumSides = 100
+fovCircle.Radius = getgenv().FlickSilentAim.FOV
+fovCircle.Color = Color3.fromRGB(255, 50, 50)
+fovCircle.Transparency = 0.7
+fovCircle.Filled = false
+fovCircle.Visible = false
+
+-- Tiny GUI (draggable, CMD-like minimal)
+local sg = Instance.new("ScreenGui", game.CoreGui)
+sg.Name = "FlickAimGui"
+
+local frame = Instance.new("Frame", sg)
+frame.Size = UDim2.new(0, 180, 0, 80)
+frame.Position = UDim2.new(0.5, -90, 0.1, 0)
+frame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+frame.BorderSizePixel = 0
+
+local corner = Instance.new("UICorner", frame)
+corner.CornerRadius = UDim.new(0, 6)
+
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.new(1, 0, 0, 24)
+title.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+title.Text = "Flick Silent Aim"
+title.TextColor3 = Color3.fromRGB(200, 200, 255)
+title.Font = Enum.Font.Code
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Center
+
+local toggleBtn = Instance.new("TextButton", frame)
+toggleBtn.Size = UDim2.new(0.9, 0, 0, 36)
+toggleBtn.Position = UDim2.new(0.05, 0, 0.4, 0)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+toggleBtn.Text = "Silent Aim: OFF"
+toggleBtn.TextColor3 = Color3.fromRGB(180, 180, 255)
+toggleBtn.Font = Enum.Font.Code
+toggleBtn.TextSize = 16
+
+local uiCornerBtn = Instance.new("UICorner", toggleBtn)
+uiCornerBtn.CornerRadius = UDim.new(0, 6)
+
+-- Drag logic
+local dragging, dragInput, dragStart, startPos
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+
+title.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    if dragging and dragInput then
+        local delta = dragInput.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+-- Toggle function
+toggleBtn.MouseButton1Click:Connect(function()
+    getgenv().FlickSilentAim.Enabled = not getgenv().FlickSilentAim.Enabled
+    toggleBtn.Text = "Silent Aim: " .. (getgenv().FlickSilentAim.Enabled and "ON" or "OFF")
+    toggleBtn.BackgroundColor3 = getgenv().FlickSilentAim.Enabled and Color3.fromRGB(60, 180, 60) or Color3.fromRGB(40, 40, 50)
+end)
+
+-- Hide/show GUI
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        getgenv().FlickSilentAim.GuiVisible = not getgenv().FlickSilentAim.GuiVisible
+        sg.Enabled = getgenv().FlickSilentAim.GuiVisible
+    end
+end)
+
+-- Simple closest target finder
+local function GetClosest()
+    local closest, dist = nil, math.huge
+    local mousePos = Vector2.new(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y)
+
+    for _, plr in Players:GetPlayers() do
+        if plr == LocalPlayer or not plr.Character or not plr.Character:FindFirstChild("HumanoidRootPart") then continue end
+        local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then continue end
+
+        local part = plr.Character:FindFirstChild(getgenv().FlickSilentAim.TargetPartType) or plr.Character.HumanoidRootPart
+        local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+        local magnitude = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+
+        if magnitude < getgenv().FlickSilentAim.FOV and onScreen and magnitude < dist then
+            closest = part
+            dist = magnitude
+        end
+    end
+
+    return closest
+end
+
+-- Main loop
+RunService.RenderStepped:Connect(function()
+    fovCircle.Position = Vector2.new(UserInputService:GetMouseLocation().X, UserInputService:GetMouseLocation().Y)
+    fovCircle.Visible = getgenv().FlickSilentAim.ShowFOV and getgenv().FlickSilentAim.Enabled
+
+    if getgenv().FlickSilentAim.Enabled then
+        local target = GetClosest()
+        if target then
+            local predOffset = target.AssemblyLinearVelocity * getgenv().FlickSilentAim.Prediction
+            getgenv().FlickSilentAim.AimPosition = target.Position + predOffset
+        else
+            getgenv().FlickSilentAim.AimPosition = nil
+        end
+    end
+end)
+
+-- Mouse.Hit hook
+local mt = getrawmetatable(Mouse)
+local oldIndex = mt.__index
+setreadonly(mt, false)
+
+mt.__index = newcclosure(function(self, key)
+    if self == Mouse and key == "Hit" and getgenv().FlickSilentAim.Enabled and getgenv().FlickSilentAim.AimPosition then
+        if math.random(1, 100) <= getgenv().FlickSilentAim.HitChance then
+            return CFrame.new(getgenv().FlickSilentAim.AimPosition)
+        end
+    end
+    return oldIndex(self, key)
+end)
+
+setreadonly(mt, true)
+
+print("Flick Silent Aim loaded! RightShift to toggle GUI visibility.")
